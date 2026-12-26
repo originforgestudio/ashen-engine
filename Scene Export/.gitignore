@@ -1,0 +1,10 @@
+node_modules/
+package-lock.json
+*.glb
+*.blend
+*.fbx
+*.json
+!package.json
+!scenes.example.json
+!test-scene/*.glb
+!test-scene/*.json

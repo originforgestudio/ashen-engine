@@ -1,0 +1,20 @@
+{
+ "frames_per_second": 24,
+ "seconds": 8.0,
+ "place": "test yard",
+ "time_of_day": "day",
+ "shots": [
+  {
+   "camera": "Shot_01",
+   "from_seconds": 0,
+   "to_seconds": 4,
+   "field_of_view_degrees": 45
+  },
+  {
+   "camera": "Shot_02",
+   "from_seconds": 4,
+   "to_seconds": 8,
+   "field_of_view_degrees": 32
+  }
+ ]
+}

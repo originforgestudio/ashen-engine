@@ -1,5 +1,7 @@
 # Ashen Engine for Apple Silicon
 
+> **This is OriginForge Studio's fork** of [embw_l0x's Mac and Linux version](https://github.com/embwl0x/ashen-engine) of [Ashen Engine by Nick](https://github.com/nkieswetter/ashen-engine). It adds [Scene Export](Scene%20Export/README.md), which takes a played scene to Blender, and to Unity and Unreal Engine 5 once tested. Everything else is their work.
+
 Make short films on a Mac with native Metal rendering, or on [Linux](LINUX.md) with OpenGL. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
 
 [**Download Mac DMG**](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.dmg) · [**Engine ZIP**](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip) · [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Films**](FILMS.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [Full source with Bridge](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)

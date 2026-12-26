@@ -1,0 +1,1 @@
+{ "arrival": { "from": "road", "scene": "road", "seconds": 60, "walk": [[0, -40], [0, -10]], "leads": ["hero"] } }
