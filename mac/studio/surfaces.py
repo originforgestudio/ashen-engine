@@ -2,10 +2,12 @@
 from copy import copy
 from functools import lru_cache
 import math
+import os
 
 import numpy as np
 from ashen_core import Mesh
 from .sculpt import triangle_count
+from .threads import together
 from . import ways
 from .world import grid, settle
 
@@ -31,7 +33,9 @@ def rounded_box(scale, steps):
             # Invert the instance scale here so the fillet is circular in
             # world space. The renderer applies inverse transpose to normals.
             patches.append(grid((c*core+radius*n)/size + (0,0,.5), n*size))
-    return Mesh(np.vstack([g.positions for g in patches]), np.vstack([g.normals for g in patches]))
+    mesh = Mesh(np.vstack([g.positions for g in patches]), np.vstack([g.normals for g in patches]))
+    mesh.bevel = True
+    return mesh
 
 
 def smooth_drum(scale, sides, steps):
@@ -97,6 +101,8 @@ def extent(data, key, height):
     prefix = "objects."+key+"."
     camera = data["camera"]
     eye = values("camera.eye", camera["eye"])
+    if "flight_eyes" in data:
+        eye = np.vstack((eye, data["flight_eyes"]))
     pos = values(prefix+"position", item.get("position", (0,0,0)))
     low, high = pos.min(0), pos.max(0)
     size = values(prefix+"scale", item.get("scale", (1,1,1))).max(0)
@@ -114,7 +120,7 @@ def extent(data, key, height):
     if item["shape"] == "cylinder":
         radius = max(size[:2])*.5
     focal = height*.5/math.tan(math.radians(fov*.5))
-    return focal*radius/np.maximum(.01, np.linalg.norm(gap, axis=-1)-radius)
+    return focal*radius/np.maximum(np.minimum(.01, radius), np.linalg.norm(gap, axis=-1)-radius)
 
 
 def segments(pixels):
@@ -140,6 +146,63 @@ def cost(kind, count, steps):
             4*count*(steps+1) if kind=="cylinder" else 2*count*steps)
 
 
+@lru_cache(maxsize=8)
+def raised(mesh,code,size,up,eye,reach):
+    """Cut both sides of an edge together. Leave fine slopes to the normal map."""
+    from .grow import divide
+    from .matter import recipes,displacement
+    from .sculpt import norm
+    d,cap,_ = recipes[code]
+    p = mesh.positions*size
+    eye = np.array(eye)
+    if np.linalg.norm(np.maximum(0,np.maximum(p.min(0)-eye,eye-p.max(0))))>reach: return mesh
+    fine = min(.005, .06*max(size))                    # a whole small face still needs room for relief
+    def pitch(mid):
+        r = np.linalg.norm(mid-eye,axis=2)/reach
+        return np.maximum(fine,reach*(.007*r+.097*r**3))
+    tri = np.column_stack((p,mesh.normals/size))
+    q = divide(tri[getattr(mesh,"corners",slice(None))].reshape(-1,3,6),pitch)
+    p,n = q[:,:3].copy(),norm(q[:,3:])
+    fade = np.clip(1-np.linalg.norm(p-eye,axis=1)/reach,0,1)
+    mask = fade>0
+    v = p[mask]
+    # The three sides pass into each other as the shader blends them. Picking one for each corner leaves a row of teeth.
+    lean = np.abs(n[mask])
+    weight = np.maximum(0,lean-.52*lean.max(1,keepdims=True))
+    sides = [(weight[:,k]/weight.sum(1),v[:,axes]) for k,axes in enumerate(([1,2],[0,2],[0,1]))]
+    if isinstance(d["piece"],str) and "." in d["piece"] and np.allclose(norm(mesh.positions),norm(mesh.normals),atol=.0001):
+        sides = [(np.ones(len(v)),v[:,[0,2]]*(1.45/(1+abs(v[:,1])/np.linalg.norm(v,axis=1)))[:,None])]
+    def height(law):
+        total = np.zeros(len(v))
+        for share,uv in sides:
+            some = share>0
+            if some.any(): total[some] += share[some]*displacement(law,uv[some])
+        return total
+    h = height(d)
+    if cap:
+        share = np.clip((n[mask]@up-.37)*3,0,1)
+        h += share*(.014+height(recipes[cap][0])-h)
+    p[mask] += n[mask]*(np.clip(h,-.06*min(size),.06*min(size))*np.minimum(1,2*fade[mask]))[:,None]
+    result = Mesh(p/size,n*size)
+    result.flat = (q[:,:3]/size).astype("f4")
+    return settle(result)
+
+
+def far_hair(asked):
+    """ASHEN_HAIR_COARSER as (how much, from which dot in metres), or None. "1.5" asks for half as much again of a
+    strand part in one dot from 1.2 mm a dot on, where a head is about as large as from the waist up in a Full HD
+    picture; "2,2.5" for twice as much from 2.5 mm on. Nearer, strands stay as they are."""
+    if not asked:
+        return None
+    try:
+        much, start, *more = (*map(float, asked.split(",")), *([1.2] if "," not in asked else []))
+    except ValueError:
+        more = [None]
+    if more or not (1 <= much < 100 and 0 < start < 1000):
+        raise ValueError('ASHEN_HAIR_COARSER is "how much" or "how much,from how many mm a dot", how much at least 1')
+    return much, start*.001
+
+
 class Refinement:
     CROWD = 250000                                  # triangles that finer cuts may add to one swarm. Ray tracing slows with each
 
@@ -151,6 +214,7 @@ class Refinement:
         # Arbitrary Python animation has no enumerable camera tracks. Use
         # the target size for a stable detail level without running it ahead.
         self.height = height
+        self.coarser = far_hair(os.environ.get("ASHEN_HAIR_COARSER"))
         # Copies near the camera are cut finer than those far away.
         self.levels = {}
         for key, pixels in self.radii.items():
@@ -172,9 +236,9 @@ class Refinement:
                 kind, tube = item["shape"], item.get("tube",.035)
             else:
                 kind, tube = getattr(obj,"studio_primitive",(None,None))
-            if kind not in ("ring","cylinder","sphere","box") or not many(obj):
+            if getattr(obj,"in_pieces",False) or kind not in ("ring","cylinder","sphere","box") or not many(obj):
                 continue
-            scale, crowd = (), not self.objects and hasattr(obj, "records")
+            scale, crowd = (), getattr(obj,"covered",False) or not self.objects and hasattr(obj, "records")
             if kind in ("box","cylinder"):
                 size = np.linalg.norm(obj.transform, axis=0)
                 scale = tuple(np.round(size/size.min(), 7))
@@ -200,22 +264,71 @@ class Refinement:
                 refined, limited, remaining = refined+done*many(obj), limited+(not done)*many(obj), remaining-spent
         return dict(base_triangles=base, refined=refined, budget_limited=limited)
 
-    def seen(self, scene, camera, chosen):
-        """Sculptures in as many points as this camera can show. `chosen` keeps what was picked for one frame, so all its poses match."""
+    def nearest(self, obj, across, depth):
+        """How much of the nearest of an object one dot of the picture holds, at its own size."""
+        box = np.stack(obj.mesh.ends)[[[0,0,0],[0,0,1],[0,1,0],[0,1,1],[1,0,0],[1,0,1],[1,1,0],[1,1,1]],[0,1,2]]
+        M = obj.records[:,:12].reshape(-1,3,4) if hasattr(obj, "records") else np.column_stack((obj.transform, obj.position))[None]
+        near = ((box @ M[:,:,:3].transpose(0,2,1)+M[:,None,:,3]) @ depth[:3]+depth[3]).min(1)
+        return float((np.maximum(near, 0)/np.linalg.norm(M[:,:,:3], axis=1).max(1)).min(initial=np.inf)/across)
+
+    def strand_dot(self, dot):
+        """The dot a strand part is made for. ASHEN_HAIR_COARSER takes a larger one far off, growing without a step."""
+        if not self.coarser:
+            return dot
+        much, start = self.coarser
+        w = min(max((dot/start-1)/.4, 0), 1)
+        return dot*(1+(much-1)*w*w*(3-2*w))
+
+    def finest(self, views):
+        """The finest dot every strand part needs in any of some views, each a scene and its camera, by its place
+        in the list. A shot that is looked through so keeps the same strands all the way, and they never jump."""
+        out = {}
+        for scene, camera in views:
+            m = camera.matrix(1.)
+            across = np.linalg.norm(m[1, :3])*self.height/2
+            for k, obj in enumerate(scene.objects):
+                if getattr(obj.mesh, "alive", 0) == 11 and hasattr(obj.mesh, "seen"):
+                    out[k] = min(out.get(k, np.inf), self.nearest(obj, across, m[3]))
+        return out
+
+    def seen(self, scene, camera, chosen, finest=None):
+        """Sculptures in as many points as this camera can show. `chosen` keeps what was picked for one frame, so all its poses match.
+        `finest` gives strand parts one dot for a whole shot, see Refinement.finest."""
         m = camera.matrix(1.)
-        across, depth = np.linalg.norm(m[1, :3])*self.height/2, m[3]
+        across, depth, ask = np.linalg.norm(m[1, :3])*self.height/2, m[3], {}
         for k, obj in enumerate(scene.objects):
+            code = getattr(obj.material,"matter",0)
+            if code and hasattr(obj.mesh,"normals") and not hasattr(obj,"records") and not hasattr(obj.mesh,"surface") and not getattr(obj,"floor",False) and not hasattr(obj.mesh,"wrap"):
+                size = np.linalg.norm(obj.transform,axis=0)
+                turn = obj.transform/size
+                eye = (camera.eye-obj.position)@turn
+                reach = 2**round(math.log2(across*.003))
+                # A broad flat face cannot cut the sky until a second side comes within reach.
+                if hasattr(obj.mesh,"bevel"):
+                    if np.count_nonzero(abs(abs(eye-size*[0,0,.5])-size*.5)<reach)<2: continue
+                focus = tuple(np.round(eye/(.25*reach))*(.25*reach))
+                mesh = raised(obj.mesh,code-32,tuple(size),tuple(turn[2]),focus,reach)
+                if mesh is not obj.mesh:
+                    scene.objects[k] = copy(obj)
+                    scene.objects[k].mesh = mesh
             if not hasattr(obj.mesh, "seen"):
                 continue
             if k not in chosen:
-                box = np.stack(obj.mesh.ends)[[[0,0,0],[0,0,1],[0,1,0],[0,1,1],[1,0,0],[1,0,1],[1,1,0],[1,1,1]],[0,1,2]]
-                M = obj.records[:,:12].reshape(-1,3,4) if hasattr(obj, "records") else np.column_stack((obj.transform, obj.position))[None]
-                near = ((box @ M[:,:,:3].transpose(0,2,1)+M[:,None,:,3]) @ depth[:3]+depth[3]).min(1)
-                chosen[k] = float((np.maximum(near, 0)/np.linalg.norm(M[:,:,:3], axis=1).max(1)).min(initial=np.inf)/across)
-            mesh = obj.mesh.seen(chosen[k])
-            if mesh is not obj.mesh:
-                obj = scene.objects[k] = copy(obj)
-                obj.mesh = mesh
+                chosen[k] = self.nearest(obj, across, depth)
+            dot = chosen[k]
+            if getattr(obj.mesh,"alive",0)==11:
+                if finest: dot = min(dot, finest.get(k, dot))
+                dot = self.strand_dot(dot)
+            # A ribbon covers several hairs at camera distance. Keep it about one pixel wide.
+            strand = getattr(scene,"daylight",0) and getattr(obj.mesh,"alive",0)==11
+            ask.setdefault(id(getattr(obj.mesh,"rest",obj.mesh)),[]).append((k,obj,dot*(4 if strand else 1)))
+        # The parts of a sculpture side by side, poses of the same part one after another. Once laid out they are only looked up.
+        new = any("made" not in vars(getattr(some[0][1].mesh,"rest",some[0][1].mesh)) for some in ask.values())
+        for some in (together if new else map)(lambda some: [(k,obj,obj.mesh.seen(dot)) for k,obj,dot in some],ask.values()):
+            for k,obj,mesh in some:
+                if mesh is not obj.mesh:
+                    scene.objects[k] = copy(obj)
+                    scene.objects[k].mesh = mesh
 
     @staticmethod
     def cut(obj, kind, tube, scale, count, steps, remaining, many):

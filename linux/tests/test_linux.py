@@ -48,6 +48,11 @@ class Translation(unittest.TestCase):
         self.assertIn("imageRead(uvec2(1,2))", text)
         self.assertIn("float h = .5;", text)
         self.assertIn("mat4 m;", text)
+        # GLSL 4.10 lets a const begin only with what the compiler knows. Metal's may be worked out while it draws.
+        text = metal_to_glsl("const float near = view.a.x; const int n = 3; float w[n]; constexpr float k = 2.f;")
+        self.assertNotIn("const float near", text)
+        self.assertIn("const int n = 3;", text)
+        self.assertIn("const float k = 2.f;", text)
 
     def test_glsl_hooks_win(self):
         from studio.direct import shader
@@ -1151,7 +1156,7 @@ class FilmTargets(unittest.TestCase):
             with self.subTest(size=(w, h)), Renderer(w, h, 128, 1, source=source, subframes=2, bloom=.4) as r:
                 image = r.render(s.scene, s.view, shadows=False)
                 np.testing.assert_array_equal(image, r.render(s.scene, s.view, shadows=False))
-                expected = np.frombuffer(r.mean.read(), "f4")[::4].mean()
+                expected = np.frombuffer(r.light.read(), "f2")[::4].mean(dtype=float)
                 self.assertGreater(expected, 0)
                 x, y = r.glow.size
                 for level in range(max(x, y).bit_length()):

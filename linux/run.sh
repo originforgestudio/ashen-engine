@@ -23,6 +23,7 @@ Use ./run.sh full --help for the available camera and output options.
   ./run.sh shot examples/observatory.py render --size 4k --fps 60
   ./run.sh agent guide                       JSON scene and command guide
   ./run.sh agent preview start               Render a data-only scene
+  ./run.sh agent sculpt sam --start person   Make a person, a creature or anything from scratch
   ./run.sh agent serve                       Local MCP over stdio
 
   ./run.sh core render meridian --output takes/meridian.png
@@ -60,4 +61,4 @@ env_dir=.venv-linux
 lock=linux.lock
 source mac/setup.sh
 [[ $command != update ]] || exec "$python" -I -B mac/studio/update.py "${@:2}"
-exec "$python" -I -B linux/main.py "$@"
+exec "$python" -I -B -X thread_inherit_context=1 linux/main.py "$@"
