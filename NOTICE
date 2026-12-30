@@ -5,7 +5,7 @@ An independent adaptation of Ashen Engine, copyright 2026 Nick. Ashen Engine was
 
 The work of nirzaf (https://github.com/nirzaf), qxp1X (https://github.com/qxp1X) and ptyll (https://github.com/ptyll) on the Linux version is copyright of its authors.
 
-Scene Export and Character Tools (the folders of those names) are copyright 2026 OriginForge Studio Ltd, and are built on both versions named above.
+Scene Export, Character Tools, Ashen Play and Film Tools (the folders of those names) are copyright 2026 OriginForge Studio Ltd, and are built on both versions named above. The drawing, the bodies and the sound in Ashen Play are changed from Ashen Engine by Nick, by way of the Studio Film and Studio Crew releases of embw_l0x (Apache License 2.0).
 
 How people walk and run was measured on 100STYLE by Ian Mason, Sebastian Starke and Taku Komura (CC BY 4.0), https://zenodo.org/records/8127870
 Dances and everyday movements were measured on data obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. No recording is part of Ashen.
