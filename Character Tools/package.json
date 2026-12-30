@@ -1,0 +1,1 @@
+{ "name": "character-tools", "private": true, "type": "module", "scripts": { "test": "node tests/test_sway.mjs" } }
